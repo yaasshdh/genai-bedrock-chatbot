@@ -94,7 +94,7 @@ class ChatbotWebsiteStack(Stack):
     def __init__(self, scope: Construct, construct_id: str, **kwargs) -> None:
         super().__init__(scope, construct_id, **kwargs)
         region = os.environ.get("CDK_DEFAULT_REGION")
-        scheduler_group_name = "ChatbotSchedulerGroup"
+        scheduler_group_name = "ChatbotSchedulerGroup-demo"
         deploy_example_incidents_agent_input = self.node.try_get_context(
             "deployExample"
         )
@@ -104,7 +104,7 @@ class ChatbotWebsiteStack(Stack):
             ssm.StringParameter(
                 self,
                 "SentryDSNParameter",
-                parameter_name="/genaichatbot/sentry_dsn",
+                parameter_name="/genaichatbot-demo/sentry_dsn",
                 description="Sentry DSN URL Value - Optional",
                 string_value=sentry_dsn,
             )
@@ -637,6 +637,7 @@ class ChatbotWebsiteStack(Stack):
                 "CONVERSATIONS_DYNAMODB_TABLE": dynamodb_conversations_table.table_name,
                 "CONVERSATION_HISTORY_BUCKET": conversation_history_bucket.bucket_name,
                 "DYNAMODB_TABLE_USAGE": dynamodb_bedrock_usage_table.table_name,
+                "ATTACHMENT_BUCKET_NAME": attachment_bucket.bucket_name,
                 "POWERTOOLS_SERVICE_NAME": "AGENTS_CLIENT_SERVICE",
             },
         )
@@ -656,6 +657,7 @@ class ChatbotWebsiteStack(Stack):
         dynamodb_conversations_table.grant_full_access(agents_client_function)
         conversation_history_bucket.grant_read_write(agents_client_function)
         dynamodb_configurations_table.grant_read_data(agents_client_function)
+        attachment_bucket.grant_read(agents_client_function)
 
         # Create the "genai_bedrock_incidents_agents_fn" Lambda function
         if deploy_example_incidents_agent:
@@ -882,6 +884,60 @@ class ChatbotWebsiteStack(Stack):
             iam.PolicyStatement(
                 actions=["s3:PutObject"],
                 resources=[attachment_bucket.arn_for_objects("*")],
+            )
+        )
+
+        # Create the SQL Action Lambda function for Bedrock Agent
+        sql_action_function = _lambda.Function(
+            self,
+            "SQLActionFunction" + FUNCTION_NAME_SUFFIX,
+            runtime=_lambda.Runtime.PYTHON_3_13,
+            handler="genai_bedrock_sql_action_fn.lambda_handler",
+            code=_lambda.Code.from_asset(
+                "./lambda_functions/genai_bedrock_sql_action_fn/"
+            ),
+            timeout=Duration.seconds(30),
+            architecture=_lambda.Architecture.ARM_64,
+            tracing=_lambda.Tracing.ACTIVE,
+            memory_size=512,
+            layers=[boto3_layer, lambda_insights_layer_arm64],
+            log_retention=logs.RetentionDays.FIVE_DAYS,
+            environment={
+                "POWERTOOLS_SERVICE_NAME": "SQL_ACTION_SERVICE",
+            },
+        )
+        sql_action_function.apply_removal_policy(RemovalPolicy.DESTROY)
+        
+        # Grant Bedrock Agent permission to invoke the SQL Action Lambda
+        sql_action_function.add_permission(
+            "AllowBedrockAgent",
+            principal=iam.ServicePrincipal("bedrock.amazonaws.com"),
+            source_arn=f"arn:aws:bedrock:{region}:{self.account}:agent/*",
+        )
+
+        # Create IAM role for Bedrock Agent to access S3 files and invoke models
+        bedrock_agent_role = iam.Role(
+            self,
+            "BedrockAgentRole" + FUNCTION_NAME_SUFFIX,
+            assumed_by=iam.ServicePrincipal("bedrock.amazonaws.com"),
+            description="IAM role for Bedrock Agent to access S3 files and invoke foundation models",
+        )
+
+        # Grant S3 read access to attachment bucket only
+        bedrock_agent_role.add_to_policy(
+            iam.PolicyStatement(
+                effect=iam.Effect.ALLOW,
+                actions=["s3:GetObject"],
+                resources=[f"{attachment_bucket.bucket_arn}/*"],
+            )
+        )
+
+        # Grant Bedrock model invocation permissions
+        bedrock_agent_role.add_to_policy(
+            iam.PolicyStatement(
+                effect=iam.Effect.ALLOW,
+                actions=["bedrock:InvokeModel"],
+                resources=[f"arn:aws:bedrock:{region}::foundation-model/*"],
             )
         )
 
@@ -1162,6 +1218,7 @@ class ChatbotWebsiteStack(Stack):
             model_scan_function,
             lambda_router_function,
             presigned_url_function,
+            sql_action_function,
         ]
         if cognito_pre_signup_function is not None:
             lambda_functions.append(cognito_pre_signup_function)
@@ -1283,6 +1340,18 @@ class ChatbotWebsiteStack(Stack):
             "CloudWatchLogsLiveTailURL",
             value=cloudwatch_logs_url,
             description="URL to CloudWatch Logs live tail screen for all Lambda functions",
+        )
+        CfnOutput(
+            self,
+            "SQLActionLambdaArn",
+            value=sql_action_function.function_arn,
+            description="ARN of the SQL Action Lambda function for Bedrock Agent configuration",
+        )
+        CfnOutput(
+            self,
+            "BedrockAgentRoleArn",
+            value=bedrock_agent_role.role_arn,
+            description="IAM Role ARN for Bedrock Agent to access S3 files and invoke foundation models",
         )
 
 

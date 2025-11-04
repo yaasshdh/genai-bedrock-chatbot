@@ -51,11 +51,24 @@ const ChatMessage = memo(
 		const messageRef = useRef(null);
 		const audioRef = useRef(null);
 		const [showFullMessage, setShowFullMessage] = useState(false);
+		const [showTrace, setShowTrace] = useState(false);
+		const [traceData, setTraceData] = useState([]);
 
 		// biome-ignore lint/correctness/useExhaustiveDependencies: not needed
 		useEffect(() => {
 			setShowFullMessage(false);
 		}, [resetTrimmedMessages]);
+
+		// Add useEffect to populate traceData from message.trace_data
+		useEffect(() => {
+			if (message.trace_data) {
+				setTraceData(message.trace_data);
+			}
+		}, [message.trace_data]);
+
+		const handleToggleTrace = () => {
+			setShowTrace(!showTrace);
+		};
 
 		// const parseDeepseekResponse = useCallback((content) => {
 		// 	const sections = { user: "", think: "", response: "", system: "" };
@@ -149,7 +162,8 @@ const ChatMessage = memo(
 		// Memoized values
 		const hasError = useMemo(
 			() =>
-				message?.raw_message?.error && message.raw_message?.error.trim() !== "",
+				(message?.raw_message?.error && message.raw_message?.error.trim() !== "") ||
+				message?.isError === true,
 			[message],
 		);
 		const [expanded, setExpanded] = useState(message?.is_reasoning === true);
@@ -157,7 +171,7 @@ const ChatMessage = memo(
 		const { messageContent, attachments } = useMemo(() => {
 			if (hasError) {
 				return {
-					messageContent: message?.raw_message?.error,
+					messageContent: message?.raw_message?.error || message?.content,
 					attachments: [],
 				};
 			}
@@ -726,6 +740,61 @@ const ChatMessage = memo(
 							<AccordionDetails>{message?.reasoning}</AccordionDetails>
 						</Accordion>
 					)}
+				{message?.role?.toLowerCase() === "assistant" && 
+				 traceData && traceData.length > 0 && (
+					<Accordion
+						expanded={showTrace}
+						onChange={handleToggleTrace}
+						sx={{
+							mb: 2,
+							backgroundColor: reactThemeMode === "dark" ? "#1a1a2e" : "#e8f4f8",
+							"&:before": { display: "none" }
+						}}
+					>
+						<AccordionSummary
+							expandIcon={<ExpandMoreIcon />}
+							aria-controls="trace-content"
+							id="trace-panel-header"
+						>
+							<Typography variant="subtitle1">
+								🔍 Show Trace ({traceData.length} steps)
+							</Typography>
+						</AccordionSummary>
+						<AccordionDetails>
+							<Box sx={{ maxHeight: '400px', overflowY: 'auto' }}>
+								{traceData.map((trace, index) => (
+									<Box 
+										key={index} 
+										sx={{ 
+											mb: 2, 
+											p: 2, 
+											backgroundColor: reactThemeMode === "dark" ? "#2a2a3e" : "#f5f5f5",
+											borderRadius: 1,
+											borderLeft: '4px solid',
+											borderLeftColor: 'primary.main'
+										}}
+									>
+										<Typography variant="caption" color="text.secondary">
+											Step {index + 1}
+										</Typography>
+										<Typography 
+											variant="body2" 
+											component="pre" 
+											sx={{ 
+												whiteSpace: 'pre-wrap', 
+												fontFamily: 'monospace',
+												fontSize: '0.85rem',
+												mt: 1
+											}}
+										>
+											{JSON.stringify(trace, null, 2)}
+										</Typography>
+									</Box>
+								))}
+							</Box>
+						</AccordionDetails>
+					</Accordion>
+				)}
 				<Box mt={1}>{renderContent()}</Box>
 				<Tooltip title="Scroll to message top">
 					<IconButton

@@ -104,7 +104,7 @@ class CodeBuildStack(NestedStack):
 
             # Create CodeBuild Project
             codebuild_project_arns = []
-            scheduler_group_name = f"ChatbotSchedulerOneTimeGroup"
+            scheduler_group_name = f"ChatbotSchedulerOneTimeGroup-demo"
             scheduler_group = scheduler.ScheduleGroup(
                 self,
                 scheduler_group_name,

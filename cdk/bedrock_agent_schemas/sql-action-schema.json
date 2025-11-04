@@ -1,0 +1,143 @@
+{
+  "openapi": "3.0.0",
+  "info": {
+    "title": "SQL Query Execution API",
+    "version": "1.0.0",
+    "description": "API for executing SQL queries against demo database for Bedrock Agent demonstrations"
+  },
+  "paths": {
+    "/execute-query": {
+      "post": {
+        "summary": "Execute a SQL query",
+        "description": "Executes a SQL SELECT query against the demo sales database and returns results. Only SELECT statements are allowed for security.",
+        "operationId": "executeQuery",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "query": {
+                    "type": "string",
+                    "description": "SQL SELECT query to execute against the sales database. Example: 'SELECT product, SUM(amount) FROM sales GROUP BY product'",
+                    "example": "SELECT * FROM sales WHERE amount > 1000"
+                  }
+                },
+                "required": ["query"]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Query executed successfully",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "results": {
+                      "type": "array",
+                      "description": "Array of result rows, each row is an object with column names as keys",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": true,
+                        "example": {
+                          "id": 1,
+                          "product": "Widget A",
+                          "amount": 1500.00,
+                          "date": "2024-01-15",
+                          "region": "North",
+                          "category": "Electronics"
+                        }
+                      }
+                    },
+                    "row_count": {
+                      "type": "integer",
+                      "description": "Number of rows returned by the query",
+                      "example": 5
+                    }
+                  },
+                  "required": ["results", "row_count"]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request - invalid query or missing parameters",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "description": "Error message describing what went wrong",
+                      "example": "Invalid query. Only SELECT statements are allowed."
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "description": "Error message describing the internal error",
+                      "example": "Internal server error: Database connection failed"
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "SalesRecord": {
+        "type": "object",
+        "description": "A single sales record from the demo database",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "description": "Unique identifier for the sales record"
+          },
+          "product": {
+            "type": "string",
+            "description": "Product name"
+          },
+          "amount": {
+            "type": "number",
+            "format": "decimal",
+            "description": "Sale amount in USD"
+          },
+          "date": {
+            "type": "string",
+            "format": "date",
+            "description": "Sale date in YYYY-MM-DD format"
+          },
+          "region": {
+            "type": "string",
+            "description": "Sales region (North, South, East, West)"
+          },
+          "category": {
+            "type": "string",
+            "description": "Product category (Electronics, Home, etc.)"
+          }
+        }
+      }
+    }
+  }
+}

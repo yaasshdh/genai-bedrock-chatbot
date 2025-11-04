@@ -17,6 +17,7 @@ conversation_history_bucket = os.environ["CONVERSATION_HISTORY_BUCKET"]
 usage_table_name = os.environ["DYNAMODB_TABLE_USAGE"]
 conversations_table_name = os.environ["CONVERSATIONS_DYNAMODB_TABLE"]
 conversations_table = boto3.resource("dynamodb").Table(conversations_table_name)
+attachment_bucket_name = os.environ.get("ATTACHMENT_BUCKET_NAME", "")
 
 logger = Logger(service="BedrockAgentsClient")
 metrics = Metrics()
@@ -32,6 +33,135 @@ apigateway_management_api = boto3.client(
 config = Config(retries={"total_max_attempts": 10, "mode": "standard"})
 bedrock_agent_runtime = boto3.client("bedrock-agent-runtime", config=config)
 bedrock_agent_client = boto3.client("bedrock-agent", config=config)
+
+
+def build_session_state_with_files(uploaded_files):
+    """
+    Constructs sessionState parameter for InvokeAgent with file references.
+    
+    Args:
+        uploaded_files: List of dicts with 'name' and 's3_uri' keys
+        
+    Returns:
+        dict: sessionState structure for InvokeAgent API
+    """
+    if not uploaded_files:
+        return {}
+    
+    files = []
+    for file in uploaded_files:
+        files.append({
+            "name": file["name"],
+            "source": {
+                "sourceType": "S3",
+                "s3Location": {
+                    "uri": file["s3_uri"]
+                }
+            }
+        })
+    
+    return {
+        "sessionState": {
+            "files": files
+        }
+    }
+
+
+def invoke_agent_with_error_handling(invoke_params, connection_id, message_id, session_id, backend_type):
+    """
+    Invokes Bedrock Agent with comprehensive error handling.
+    
+    Args:
+        invoke_params: Parameters for invoke_agent API call
+        connection_id: WebSocket connection ID for error messages
+        message_id: Message ID for error messages
+        session_id: Session ID for error messages
+        backend_type: Backend type for error messages
+        
+    Returns:
+        tuple: (response, error) where error is None on success
+    """
+    try:
+        response = bedrock_agent_runtime.invoke_agent(**invoke_params)
+        return response, None
+        
+    except bedrock_agent_runtime.exceptions.ValidationException as e:
+        logger.error(f"Validation error invoking agent: {str(e)}")
+        error_obj = {
+            "code": "VALIDATION_ERROR",
+            "message": "Invalid request parameters for agent invocation",
+            "details": str(e)
+        }
+        send_error_to_client(connection_id, message_id, session_id, backend_type, error_obj)
+        return None, error_obj
+        
+    except bedrock_agent_runtime.exceptions.ResourceNotFoundException as e:
+        logger.error(f"Agent not found: {str(e)}")
+        error_obj = {
+            "code": "AGENT_NOT_FOUND",
+            "message": "The specified Bedrock Agent was not found",
+            "details": str(e)
+        }
+        send_error_to_client(connection_id, message_id, session_id, backend_type, error_obj)
+        return None, error_obj
+        
+    except bedrock_agent_runtime.exceptions.AccessDeniedException as e:
+        logger.error(f"Access denied invoking agent: {str(e)}")
+        error_obj = {
+            "code": "ACCESS_DENIED",
+            "message": "Insufficient permissions to invoke the Bedrock Agent",
+            "details": str(e)
+        }
+        send_error_to_client(connection_id, message_id, session_id, backend_type, error_obj)
+        return None, error_obj
+        
+    except bedrock_agent_runtime.exceptions.ThrottlingException as e:
+        logger.warning(f"Throttled invoking agent: {str(e)}")
+        error_obj = {
+            "code": "THROTTLED",
+            "message": "Request was throttled. Please retry after a moment",
+            "details": str(e)
+        }
+        send_error_to_client(connection_id, message_id, session_id, backend_type, error_obj)
+        return None, error_obj
+        
+    except Exception as e:
+        logger.exception("Unexpected error invoking agent")
+        error_obj = {
+            "code": "INTERNAL_ERROR",
+            "message": "An internal error occurred while invoking the agent",
+            "details": str(e)
+        }
+        send_error_to_client(connection_id, message_id, session_id, backend_type, error_obj)
+        return None, error_obj
+
+
+def send_error_to_client(connection_id, message_id, session_id, backend_type, error_obj):
+    """
+    Sends structured error message to WebSocket client.
+    
+    Args:
+        connection_id: WebSocket connection ID
+        message_id: Message ID
+        session_id: Session ID
+        backend_type: Backend type
+        error_obj: Error object with code, message, and details
+    """
+    commons.send_websocket_message(
+        logger,
+        apigateway_management_api,
+        connection_id,
+        {
+            "type": "error",
+            "message_id": message_id,
+            "session_id": session_id,
+            "backend_type": backend_type,
+            "code": error_obj["code"],
+            "message": error_obj["message"],
+            "details": error_obj["details"],
+            "error": error_obj["message"]  # For backward compatibility
+        }
+    )
 
 
 @tracer.capture_lambda_handler
@@ -236,14 +366,37 @@ def process_websocket_message(request_body, force_null_kb_session_id):
             response_stream_key = "completion"
             selected_agent_id = selected_mode.get("agentId")
             selected_agent_alias_id = selected_mode.get("agentAliasId")
-            response = bedrock_agent_runtime.invoke_agent(
-                agentAliasId=selected_agent_alias_id,
-                agentId=selected_agent_id,
-                enableTrace=True,
-                endSession=False,
-                inputText=prompt,
-                sessionId=session_id,
-            )
+            
+            # Extract file information from request_body
+            uploaded_files = []
+            if "uploaded_files" in request_body and request_body["uploaded_files"]:
+                for file_info in request_body["uploaded_files"]:
+                    # Construct S3 URI from attachment bucket name and file key
+                    s3_uri = f"s3://{attachment_bucket_name}/{file_info.get('key', file_info.get('s3_key', ''))}"
+                    uploaded_files.append({
+                        "name": file_info.get("name", ""),
+                        "s3_uri": s3_uri
+                    })
+            
+            # Prepare invoke_agent parameters
+            invoke_params = {
+                "agentAliasId": selected_agent_alias_id,
+                "agentId": selected_agent_id,
+                "enableTrace": True,
+                "endSession": False,
+                "inputText": prompt,
+                "sessionId": session_id,
+            }
+            
+            # Add sessionState if files are provided
+            if uploaded_files:
+                session_state = build_session_state_with_files(uploaded_files)
+                invoke_params.update(session_state)
+            
+            # Invoke agent with comprehensive error handling
+            response, error = invoke_agent_with_error_handling(invoke_params, connection_id, new_message_id, session_id, selected_model_category)
+            if error:
+                return  # Error already sent to client
             (
                 needs_load_fneeds_load_from_s3,
                 chat_title_loaded,
@@ -269,7 +422,7 @@ def process_websocket_message(request_body, force_null_kb_session_id):
             )
             existing_history = copy.deepcopy(original_existing_history)
             new_conversation = bool(not existing_history or len(existing_history) == 0)
-            response_text, contains_errors = process_bedrock_agents_response(
+            response_text, contains_errors, trace_data = process_bedrock_agents_response(
                 iter(response[response_stream_key]),
                 new_message_id,
                 connection_id,
@@ -294,6 +447,7 @@ def process_websocket_message(request_body, force_null_kb_session_id):
                     selected_model_category,
                     persisted_chat_title,
                     new_message_id,
+                    trace_data,
                 )
         elif selected_model_category == "Bedrock Prompt Flows":
             response_stream_key = "responseStream"
@@ -333,7 +487,7 @@ def process_websocket_message(request_body, force_null_kb_session_id):
             )
             existing_history = copy.deepcopy(original_existing_history)
             new_conversation = bool(not existing_history or len(existing_history) == 0)
-            response_text, contains_errors = process_bedrock_agents_response(
+            response_text, contains_errors, trace_data = process_bedrock_agents_response(
                 iter(response[response_stream_key]),
                 new_message_id,
                 connection_id,
@@ -358,6 +512,7 @@ def process_websocket_message(request_body, force_null_kb_session_id):
                     selected_model_category,
                     persisted_chat_title,
                     new_message_id,
+                    trace_data,
                 )
 
 
@@ -571,15 +726,18 @@ def process_bedrock_agents_response(
         tuple: A tuple containing:
             - str: The complete response content (concatenated from stream)
             - bool: Flag indicating if any errors occurred during processing
+            - list: The collected trace data events
 
     Stream Event Types:
         - chunk: Contains raw bytes of response content
+        - trace: Contains trace information from the agent
         - flowOutputEvent: Contains structured output from the agent
         - flowCompletionEvent: Indicates completion status of the agent flow
 
     WebSocket Message Types:
         - message_start: First message sent for new content
         - content_block_delta: Subsequent content chunks
+        - agent_trace: Contains trace data from agent execution
         - message_title: Contains the chat title
         - message_stop: Indicates end of response
         - error: Contains error information if processing fails
@@ -594,6 +752,7 @@ def process_bedrock_agents_response(
     Notes:
         - The function is decorated with @tracer.capture_method for monitoring
         - Content is processed and sent in chunks for real-time updates
+        - Trace events are captured and streamed in real-time
         - Maintains message ordering with counter
         - Ensures proper cleanup with message_stop in all scenarios
         - Logs errors for debugging purposes
@@ -603,6 +762,7 @@ def process_bedrock_agents_response(
     message_stop_sent = False
     contains_errors = False
     message_type = "content_block_delta"
+    trace_data = []
     try:
         for event in response_stream:
             if "chunk" in event:
@@ -635,6 +795,24 @@ def process_bedrock_agents_response(
                 counter += 1
 
                 result_text += content_chunk
+            elif "trace" in event:
+                # Handle trace events from Bedrock Agent
+                trace_event = event["trace"]
+                trace_data.append(trace_event)
+                
+                # Send trace data to frontend in real-time
+                commons.send_websocket_message(
+                    logger,
+                    apigateway_management_api,
+                    connection_id,
+                    {
+                        "type": "agent_trace",
+                        "message_id": message_id,
+                        "session_id": session_id,
+                        "trace": trace_event,
+                        "backend_type": backend_type,
+                    },
+                )
             elif "flowOutputEvent" in event:
                 flow_output_event = event["flowOutputEvent"]
                 content = flow_output_event["content"]["document"]
@@ -753,7 +931,7 @@ def process_bedrock_agents_response(
                 },
             )
 
-    return result_text, contains_errors
+    return result_text, contains_errors, trace_data
 
 
 def store_bedrock_knowledgebase_response(
@@ -820,8 +998,20 @@ def store_bedrock_agents_response(
     category,
     chat_title,
     new_message_id,
+    trace_data=None,
 ):
     """Stores the Agent response in DynamoDB"""
+    assistant_message = {
+        "role": "assistant",
+        "content": [{"text": response_text}],
+        "timestamp": datetime.now(tz=timezone.utc).isoformat(),
+        "message_id": new_message_id,
+    }
+    
+    # Add trace data if available
+    if trace_data:
+        assistant_message["trace_data"] = trace_data
+    
     conversation_history = existing_history + [
         {
             "role": "user",
@@ -829,12 +1019,7 @@ def store_bedrock_agents_response(
             "timestamp": datetime.now(tz=timezone.utc).isoformat(),
             "message_id": message_id,
         },
-        {
-            "role": "assistant",
-            "content": [{"text": response_text}],
-            "timestamp": datetime.now(tz=timezone.utc).isoformat(),
-            "message_id": new_message_id,
-        },
+        assistant_message,
     ]
     conversation_json = json.dumps(conversation_history)
     current_timestamp = str(datetime.now(tz=timezone.utc).timestamp())

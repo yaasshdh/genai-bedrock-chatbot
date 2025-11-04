@@ -1,0 +1,52 @@
+Database Schema Documentation
+
+Table: sales
+Description: Contains sales transaction data for business analysis
+Columns:
+- id (INTEGER): Primary key, unique identifier for each sale transaction
+- product (TEXT): Product name (e.g., Widget A, Widget B, Widget C, Widget D)
+- amount (DECIMAL): Sale amount in USD
+- date (TEXT): Sale date in YYYY-MM-DD format
+
+Sample Queries:
+1. Get total sales: SELECT SUM(amount) FROM sales
+2. Get sales by product: SELECT product, SUM(amount) FROM sales GROUP BY product
+3. Get recent sales: SELECT * FROM sales ORDER BY date DESC LIMIT 10
+4. Get average sale amount: SELECT AVG(amount) FROM sales
+5. Get sales for specific date: SELECT * FROM sales WHERE date = '2024-01-01'
+
+Table: products
+Description: Product catalog information for inventory management
+Columns:
+- product_id (INTEGER): Primary key, unique product identifier
+- product_name (TEXT): Product name matching sales table product column
+- category (TEXT): Product category (Electronics, Home, Office, etc.)
+- price (DECIMAL): Unit price in USD
+- description (TEXT): Product description
+- stock_quantity (INTEGER): Current inventory level
+
+Sample Product Data:
+- Widget A: Electronics category, high-performance device
+- Widget B: Electronics category, premium model
+- Widget C: Home category, household utility item
+- Widget D: Home category, compact home solution
+
+Usage Notes:
+- Join sales and products tables on product name for detailed analysis
+- All monetary amounts are in USD
+- Dates are stored as TEXT in ISO format (YYYY-MM-DD)
+- Product categories help segment analysis by business unit
+- Stock quantities updated nightly from inventory system
+
+Common Analysis Patterns:
+1. Revenue by Category: Join sales and products, group by category
+2. Top Performing Products: Order by total sales amount
+3. Regional Performance: Analyze sales by region column
+4. Profit Margins: Calculate (revenue - cost) / revenue ratios
+5. Time Series Analysis: Group sales by date for trend analysis
+
+Data Quality Notes:
+- All sales records have corresponding product entries
+- No null values in critical fields (product, amount, date)
+- Amounts are always positive values
+- Dates follow consistent YYYY-MM-DD format

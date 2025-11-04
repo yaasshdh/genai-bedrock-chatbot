@@ -1,0 +1,11 @@
+date,product,category,revenue,cost,profit,region
+2024-01-01,Widget A,Electronics,15000,8000,7000,North
+2024-01-01,Widget B,Electronics,23000,12000,11000,South
+2024-01-02,Widget A,Electronics,18000,8500,9500,East
+2024-01-02,Widget C,Home,12000,6000,6000,West
+2024-01-03,Widget B,Electronics,25000,13000,12000,North
+2024-01-03,Widget D,Home,8000,4000,4000,South
+2024-01-04,Widget A,Electronics,16000,8200,7800,East
+2024-01-04,Widget C,Home,14000,7000,7000,West
+2024-01-05,Widget B,Electronics,27000,14000,13000,North
+2024-01-05,Widget D,Home,9000,4500,4500,South

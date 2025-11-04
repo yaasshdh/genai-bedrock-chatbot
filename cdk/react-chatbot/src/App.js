@@ -808,6 +808,60 @@ const App = memo(({ signOut, user, awsRum }) => {
 		console.error("WebSocket error:", popupMsg);
 	};
 
+	const handleStructuredError = (message) => {
+		let userFriendlyMessage = "";
+		let popupMessage = "";
+
+		switch (message.code) {
+			case "AGENT_NOT_FOUND":
+				userFriendlyMessage = "The selected Bedrock Agent is not available. Please check the agent configuration or try selecting a different agent.";
+				popupMessage = "Agent Not Found - Please check agent configuration";
+				break;
+			case "ACCESS_DENIED":
+				userFriendlyMessage = "You don't have permission to access this Bedrock Agent. Please contact your administrator.";
+				popupMessage = "Access Denied - Contact your administrator";
+				break;
+			case "VALIDATION_ERROR":
+				userFriendlyMessage = "There was an issue with the request parameters. Please try again or contact support.";
+				popupMessage = "Invalid Request - Please try again";
+				break;
+			case "THROTTLED":
+				userFriendlyMessage = "The service is currently busy. Please wait a moment and try again.";
+				popupMessage = "Service Busy - Please retry in a moment";
+				break;
+			case "INTERNAL_ERROR":
+			default:
+				userFriendlyMessage = "An unexpected error occurred. Please try again or contact support if the issue persists.";
+				popupMessage = "Internal Error - Please try again";
+				break;
+		}
+
+		// Add error message to chat
+		setMessages(prevMessages => [...prevMessages, {
+			role: 'assistant',
+			content: userFriendlyMessage,
+			timestamp: new Date().toISOString(),
+			message_id: message.message_id,
+			raw_message: { 
+				error: userFriendlyMessage,
+				type: "error",
+				code: message.code,
+				details: message.details
+			},
+			isError: true
+		}]);
+
+		// Show popup notification
+		triggerInfoErrorPopupMessage(popupMessage, "error");
+
+		setIsDisabled(false);
+		console.error("Structured WebSocket error:", {
+			code: message.code,
+			message: message.message,
+			details: message.details
+		});
+	};
+
 	function reformat_attachments(attachments) {
 		return attachments.map((attachment) => {
 			if (attachment.type.startsWith("image"))
@@ -1221,16 +1275,24 @@ const App = memo(({ signOut, user, awsRum }) => {
 				if (isRefreshing) {
 					setIsRefreshing(false);
 				}
-				if (
-					message.error &&
-					(message.error.includes("throttlingException") ||
-						message.error.includes("ThrottlingException"))
-				) {
-					message.error =
-						"Oops! Looks like we're experiencing a 'traffic jam' on the Amazon Bedrock superhighway. Our AI is currently doing the digital equivalent of honking its horn and tapping its foot impatiently. \n\r\n\rPlease give it another shot - our AI is eager to chat with you! If this keeps happening, it might be time to sweet-talk your IT team into upgrading our 'digital express lane' by purchasing some fancy 'Provisioned Throughput' from Amazon Bedrock. \n\r\n\rRemember, good things come to those who wait... but faster things come to those with better throughput!";
+				
+				// Handle structured error messages from agent invocation
+				if (message.code) {
+					handleStructuredError(message);
+				} else {
+					// Handle legacy error messages
+					if (
+						message.error &&
+						(message.error.includes("throttlingException") ||
+							message.error.includes("ThrottlingException"))
+					) {
+						message.error =
+							"Oops! Looks like we're experiencing a 'traffic jam' on the Amazon Bedrock superhighway. Our AI is currently doing the digital equivalent of honking its horn and tapping its foot impatiently. \n\r\n\rPlease give it another shot - our AI is eager to chat with you! If this keeps happening, it might be time to sweet-talk your IT team into upgrading our 'digital express lane' by purchasing some fancy 'Provisioned Throughput' from Amazon Bedrock. \n\r\n\rRemember, good things come to those who wait... but faster things come to those with better throughput!";
+					}
+					handleError(message);
 				}
+				
 				updateMessagesOnStop(message);
-				handleError(message);
 				setIsDisabled(false);
 				setIsLoading(false);
 				setTimeout(scrollToBottom, 0);
@@ -1377,6 +1439,23 @@ const App = memo(({ signOut, user, awsRum }) => {
 						raw_message: message,
 						is_reasoning: false,
 					};
+					return updatedMessages;
+				});
+			} else if (message.type === "agent_trace") {
+				// Handle agent_trace WebSocket messages
+				setMessages(prevMessages => {
+					const updatedMessages = [...prevMessages];
+					const messageIndex = updatedMessages.findIndex(
+						m => m.message_id === message.message_id
+					);
+					
+					if (messageIndex !== -1) {
+						if (!updatedMessages[messageIndex].trace_data) {
+							updatedMessages[messageIndex].trace_data = [];
+						}
+						updatedMessages[messageIndex].trace_data.push(message.trace);
+					}
+					
 					return updatedMessages;
 				});
 			} else {

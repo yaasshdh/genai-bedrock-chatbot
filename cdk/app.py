@@ -11,11 +11,11 @@ app = cdk.App()
 region = os.environ.get('CDK_DEFAULT_REGION')
 # uncomment the following line to turn on AWS CDK NAG
 # cdk.Aspects.of(app).add(cdk_nag.AwsSolutionsChecks(verbose=True))
-chatbot_stack = ChatbotWebsiteStack(app, "ChatbotWebsiteStack")
+chatbot_stack = ChatbotWebsiteStack(app, "ChatbotWebsiteStack-demo")
 if DEPLOY_SERVICE_CATALOG_APPLICATION:
     application = appreg.Application(chatbot_stack,
                     "GenAIBedrockChatbot",
-                    application_name=f"GenAIBedrockChatbot-{region}",
+                    application_name=f"GenAIBedrockChatbot-demo-{region}",
                     description=f"GenAI Bedrock Chatbot deployed in the {region} Region")
     application.associate_application_with_stack(chatbot_stack)
 
