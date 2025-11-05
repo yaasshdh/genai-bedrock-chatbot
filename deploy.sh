@@ -563,27 +563,49 @@ if [ ! -f "./outputs.json" ]; then
 fi
 
 # Extract values from outputs.json
-websocketapiendpoint=$(jq -r '.ChatbotWebsiteStack.websocketapiendpoint' ./outputs.json)
-region=$(jq -r '.ChatbotWebsiteStack.region' ./outputs.json)
-s3bucket=$(jq -r '.ChatbotWebsiteStack.s3bucket' ./outputs.json)
-userpoolid=$(jq -r '.ChatbotWebsiteStack.userpoolid' ./outputs.json)
-userpoolclientid=$(jq -r '.ChatbotWebsiteStack.userpoolclientid' ./outputs.json)
-rum_identity_pool_id=$(jq -r '.ChatbotWebsiteStack.rumidentitypoolid' ./outputs.json)
-awschatboturl=$(jq -r '.ChatbotWebsiteStack.AWSChatBotURL' ./outputs.json)
-rum_application_monitor_arn=$(jq -r '.ChatbotWebsiteStack.RUMAppMonitorARN' ./outputs.json)
+echo "Debug: Contents of outputs.json:"
+cat ./outputs.json
+echo ""
+echo "Debug: Available stack names:"
+jq -r 'keys[]' ./outputs.json
+echo ""
+
+# Find the actual stack name (could be ChatbotWebsiteStack or ChatbotWebsiteStack-demo, etc.)
+actual_stack_name=$(jq -r 'keys[] | select(contains("ChatbotWebsiteStack"))' ./outputs.json | head -1)
+echo "Debug: Using stack name: $actual_stack_name"
+
+echo "Debug: Extracting websocketapiendpoint..."
+websocketapiendpoint=$(jq -r ".\"$actual_stack_name\".websocketapiendpoint" ./outputs.json)
+echo "Debug: websocketapiendpoint = '$websocketapiendpoint'"
+region=$(jq -r ".\"$actual_stack_name\".region" ./outputs.json)
+s3bucket=$(jq -r ".\"$actual_stack_name\".s3bucket" ./outputs.json)
+userpoolid=$(jq -r ".\"$actual_stack_name\".userpoolid" ./outputs.json)
+userpoolclientid=$(jq -r ".\"$actual_stack_name\".userpoolclientid" ./outputs.json)
+rum_identity_pool_id=$(jq -r ".\"$actual_stack_name\".rumidentitypoolid" ./outputs.json)
+awschatboturl=$(jq -r ".\"$actual_stack_name\".AWSChatBotURL" ./outputs.json)
+rum_application_monitor_arn=$(jq -r ".\"$actual_stack_name\".RUMAppMonitorARN" ./outputs.json)
 rum_application_id=$(echo $rum_application_monitor_arn | awk -F/ '{print $NF}')
-sentry_dsn=$(jq -r '.ChatbotWebsiteStack.SentryDSN' ./outputs.json)
+sentry_dsn=$(jq -r ".\"$actual_stack_name\".SentryDSN" ./outputs.json)
 # Save to ref file
 if [ -n "$sentry_dsn" ] && [ ${#sentry_dsn} -gt 2 ]; then
     echo "$sentry_dsn" > sentry.ref
 fi
 
-cloudwatchlogslivetailurl=$(jq -r '.ChatbotWebsiteStack.CloudWatchLogsLiveTailURL' ./outputs.json)
+cloudwatchlogslivetailurl=$(jq -r ".\"$actual_stack_name\".CloudWatchLogsLiveTailURL" ./outputs.json)
 
 # Generate ./react-chatbot/src/variables.js
 mkdir -p ./react-chatbot/src/
 
 variables_file="./react-chatbot/src/variables.js"
+
+# Check if websocketapiendpoint is null or empty
+if [ -z "$websocketapiendpoint" ] || [ "$websocketapiendpoint" = "null" ]; then
+    echo "Error: WebSocket API endpoint is null or empty. Check CDK stack outputs."
+    echo "Available outputs in $actual_stack_name:"
+    jq -r ".\"$actual_stack_name\" | keys[]" ./outputs.json
+    exit 1
+fi
+
 new_variables_content=$(
     cat <<HEREDOC_DELIMITER
 const websocketUrl = '$websocketapiendpoint';

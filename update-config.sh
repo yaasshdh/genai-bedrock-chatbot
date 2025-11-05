@@ -13,7 +13,13 @@ echo "Updating React app configuration..."
 
 # Get CloudFormation stack outputs
 echo "Fetching CloudFormation outputs..."
-STACK_NAME="ChatbotWebsiteStack-demo"
+# Try to find the stack dynamically, fallback to demo suffix
+STACK_NAME=$(aws cloudformation list-stacks --region $AWS_DEFAULT_REGION --query 'StackSummaries[?starts_with(StackName, `ChatbotWebsiteStack`) && StackStatus != `DELETE_COMPLETE`].StackName' --output text | head -n 1)
+if [ -z "$STACK_NAME" ]; then
+    echo "No ChatbotWebsiteStack found. Using default name."
+    STACK_NAME="ChatbotWebsiteStack-demo"
+fi
+echo "Using stack: $STACK_NAME"
 
 # Extract values from CloudFormation outputs
 REGION=$(aws cloudformation describe-stacks --stack-name $STACK_NAME --region $AWS_DEFAULT_REGION --query 'Stacks[0].Outputs[?OutputKey==`region`].OutputValue' --output text)
@@ -24,11 +30,13 @@ CHATBOT_URL=$(aws cloudformation describe-stacks --stack-name $STACK_NAME --regi
 RUM_APP_MONITOR_ARN=$(aws cloudformation describe-stacks --stack-name $STACK_NAME --region $AWS_DEFAULT_REGION --query 'Stacks[0].Outputs[?OutputKey==`RUMAppMonitorARN`].OutputValue' --output text)
 RUM_APPLICATION_ID=$(echo $RUM_APP_MONITOR_ARN | awk -F/ '{print $NF}')
 S3_BUCKET=$(aws cloudformation describe-stacks --stack-name $STACK_NAME --region $AWS_DEFAULT_REGION --query 'Stacks[0].Outputs[?OutputKey==`s3bucket`].OutputValue' --output text)
+WEBSOCKET_ENDPOINT=$(aws cloudformation describe-stacks --stack-name $STACK_NAME --region $AWS_DEFAULT_REGION --query 'Stacks[0].Outputs[?OutputKey==`websocketapiendpoint`].OutputValue' --output text)
 
 echo "Found configuration values:"
 echo "  Region: $REGION"
 echo "  User Pool ID: $USER_POOL_ID"
 echo "  User Pool Client ID: $USER_POOL_CLIENT_ID"
+echo "  WebSocket Endpoint: $WEBSOCKET_ENDPOINT"
 echo "  Chatbot URL: $CHATBOT_URL"
 
 # Update config.json
@@ -49,6 +57,16 @@ cat > $CONFIG_FILE << EOF
 EOF
 
 echo "Updated $CONFIG_FILE"
+
+# Update variables.js with WebSocket URL
+VARIABLES_FILE="cdk/react-chatbot/src/variables.js"
+cat > $VARIABLES_FILE << EOF
+const websocketUrl = '$WEBSOCKET_ENDPOINT';
+
+export { websocketUrl };
+EOF
+
+echo "Updated $VARIABLES_FILE"
 
 # Rebuild and deploy React app
 echo "Building React application..."
